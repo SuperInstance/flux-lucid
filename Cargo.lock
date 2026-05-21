@@ -481,11 +481,8 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 [[package]]
 name = "spectral-conservation"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef32b2c0934f4191bfc7ca83d315f41ee070a3b76b7eccb17ef35d781c9190e9"
 dependencies = [
  "nalgebra",
- "serde",
 ]
 
 [[package]]
