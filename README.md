@@ -142,7 +142,7 @@ Both paths must agree. This catches silicon-level errors (rowhammer, cosmic ray 
 - **[spectral-conservation](https://github.com/SuperInstance/spectral-conservation)** — Spectral invariant tracking (flux-lucid dependency)
 - **[constraint-theory-core](https://github.com/cocapn/constraint-theory-core)** — Eisenstein integer precision (crates.io)
 - **[dodecet-encoder](https://github.com/SuperInstance/dodecet-encoder)** — 12-bit perception encoding
-- **[ASSEMBLY-GUIDE](https://github.com/SuperInstance/plato-training/blob/master/ASSEMBLY-GUIDE.md)** — Full ecosystem assembly guide
+- **[ASSEMBLY-GUIDE](https://github.com/SuperInstance/plato-training/blob/main/ASSEMBLY-GUIDE.md)** — Full ecosystem assembly guide
 
 ## Cargo Features
 
