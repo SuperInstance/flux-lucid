@@ -44,10 +44,6 @@ impl BatchStats {
     }
 }
 
-/// A single constraint stored at a given precision.
-/// Each array stores (value, lo, hi) as the native integer type.
-/// The original stakes are stored separately.
-
 /// SoA batch: constraints sorted into precision-stratified contiguous arrays.
 ///
 /// Layout:
@@ -77,6 +73,25 @@ pub struct SoAConstraintBatch {
     pub dual_data: Vec<i32>,
     /// Stakes for DUAL constraints.
     pub dual_stakes: Vec<f64>,
+    /// The class of each constraint, in input order.
+    pub order: Vec<PrecisionClass>,
+}
+
+/// The three numbers of one constraint as integers within `[min, max]` that
+/// compare the same way. Whole numbers that fit are kept; otherwise their order
+/// is stored. A NaN fails.
+pub(crate) fn encode(value: f64, lo: f64, hi: f64, min: f64, max: f64) -> [f64; 3] {
+    let all = [value, lo, hi];
+    if all.iter().any(|x| x.is_nan()) {
+        return [1.0, 0.0, 0.0];
+    }
+    if all
+        .iter()
+        .all(|&x| x.fract() == 0.0 && x >= min && x <= max)
+    {
+        return all;
+    }
+    all.map(|x| all.iter().filter(|&&y| y < x).count() as f64)
 }
 
 /// Classify a single constraint by stakes and value range.
@@ -88,7 +103,7 @@ pub struct SoAConstraintBatch {
 /// - otherwise                           → INT8
 pub fn classify(_value: f64, lo: f64, hi: f64, stakes: f64) -> PrecisionClass {
     let range = (hi - lo).abs();
-    if stakes > 0.75 || range > 32000.0 {
+    if stakes.is_nan() || stakes > 0.75 || range > 32000.0 {
         PrecisionClass::DUAL
     } else if stakes > 0.5 || range > 127.0 {
         PrecisionClass::INT32
@@ -101,13 +116,22 @@ pub fn classify(_value: f64, lo: f64, hi: f64, stakes: f64) -> PrecisionClass {
 
 /// Round a f64 to the nearest representable value in a target integer type,
 /// clamping to the type's range.
-macro_rules! round_to {
-    ($val:expr, $ty:ident) => {{
-        let min = $ty::MIN as f64;
-        let max = $ty::MAX as f64;
-        let clamped = $val.clamp(min, max);
-        clamped.round() as $ty
-    }};
+/// Put per-class results back into input order.
+pub(crate) fn in_order(order: &[PrecisionClass], by_class: [Vec<bool>; 4]) -> Vec<bool> {
+    let count = |c| order.iter().filter(|&&o| o == c).count();
+    use PrecisionClass::*;
+    let matches = [INT8, INT16, INT32, DUAL]
+        .iter()
+        .zip(&by_class)
+        .all(|(&c, r)| count(c) == r.len());
+    if !matches {
+        return by_class.concat();
+    }
+    let mut rest = by_class.map(Vec::into_iter);
+    order
+        .iter()
+        .filter_map(|c| rest[*c as usize].next())
+        .collect()
 }
 
 impl SoAConstraintBatch {
@@ -117,78 +141,56 @@ impl SoAConstraintBatch {
 
         for &(value, lo, hi, stakes) in constraints {
             let class = classify(value, lo, hi, stakes);
+            batch.order.push(class);
             match class {
                 PrecisionClass::INT8 => {
-                    batch.int8_data.push(round_to!(value, i8));
-                    batch.int8_data.push(round_to!(lo, i8));
-                    batch.int8_data.push(round_to!(hi, i8));
+                    let t = encode(value, lo, hi, i8::MIN.into(), i8::MAX.into());
+                    batch.int8_data.extend(t.map(|x| x as i8));
                     batch.int8_stakes.push(stakes);
                 }
                 PrecisionClass::INT16 => {
-                    batch.int16_data.push(round_to!(value, i16));
-                    batch.int16_data.push(round_to!(lo, i16));
-                    batch.int16_data.push(round_to!(hi, i16));
+                    let t = encode(value, lo, hi, i16::MIN.into(), i16::MAX.into());
+                    batch.int16_data.extend(t.map(|x| x as i16));
                     batch.int16_stakes.push(stakes);
                 }
                 PrecisionClass::INT32 => {
-                    batch.int32_data.push(round_to!(value, i32));
-                    batch.int32_data.push(round_to!(lo, i32));
-                    batch.int32_data.push(round_to!(hi, i32));
+                    let t = encode(value, lo, hi, i32::MIN.into(), i32::MAX.into());
+                    batch.int32_data.extend(t.map(|x| x as i32));
                     batch.int32_stakes.push(stakes);
                 }
                 PrecisionClass::DUAL => {
-                    batch.dual_data.push(round_to!(value, i32));
-                    batch.dual_data.push(round_to!(lo, i32));
-                    batch.dual_data.push(round_to!(hi, i32));
+                    let t = encode(value, lo, hi, i32::MIN.into(), i32::MAX.into());
+                    batch.dual_data.extend(t.map(|x| x as i32));
                     batch.dual_stakes.push(stakes);
                 }
             }
         }
-
         batch
     }
 
-    /// Check all constraints at native precision. Returns Vec<bool> parallel to
-    /// the input order (reconstructed by iterating INT8 → INT16 → INT32 → DUAL).
+    /// Check all constraints at native precision.
+    ///
+    /// One result per constraint, in the order they were given. A batch whose
+    /// `order` does not match its data (built by hand) is read class by class.
     pub fn check_all(&self) -> Vec<bool> {
-        let mut results = Vec::new();
-
-        // INT8 checks
-        for chunk in self.int8_data.chunks_exact(3) {
-            let val = chunk[0];
-            let lo = chunk[1];
-            let hi = chunk[2];
-            results.push(val >= lo && val <= hi);
+        fn pass<T: PartialOrd>(data: &[T]) -> Vec<bool> {
+            data.as_chunks::<3>()
+                .0
+                .iter()
+                .map(|c| c[0] >= c[1] && c[0] <= c[2])
+                .collect()
         }
-
-        // INT16 checks
-        for chunk in self.int16_data.chunks_exact(3) {
-            let val = chunk[0];
-            let lo = chunk[1];
-            let hi = chunk[2];
-            results.push(val >= lo && val <= hi);
-        }
-
-        // INT32 checks
-        for chunk in self.int32_data.chunks_exact(3) {
-            let val = chunk[0];
-            let lo = chunk[1];
-            let hi = chunk[2];
-            results.push(val >= lo && val <= hi);
-        }
-
-        // DUAL checks (redundant path — same logic, different memory region)
-        for chunk in self.dual_data.chunks_exact(3) {
-            let val = chunk[0];
-            let lo = chunk[1];
-            let hi = chunk[2];
-            results.push(val >= lo && val <= hi);
-        }
-
-        results
+        in_order(
+            &self.order,
+            [
+                pass(&self.int8_data),
+                pass(&self.int16_data),
+                pass(&self.int32_data),
+                pass(&self.dual_data),
+            ],
+        )
     }
 
-    /// Compute batch statistics: counts per class, memory used vs all-INT32.
     pub fn stats(&self) -> BatchStats {
         let int8_count = self.int8_data.len() / 3;
         let int16_count = self.int16_data.len() / 3;
@@ -336,10 +338,10 @@ mod tests {
         let rd = dual_batch.check_all();
 
         // All should agree: val=5 is within [0, 10]
-        assert_eq!(r8[0], true);
-        assert_eq!(r16[0], true);
-        assert_eq!(r32[0], true);
-        assert_eq!(rd[0], true);
+        assert!(r8[0]);
+        assert!(r16[0]);
+        assert!(r32[0]);
+        assert!(rd[0]);
 
         // Verify they landed in the correct precision class
         assert!(!int8_batch.int8_data.is_empty());
@@ -350,6 +352,6 @@ mod tests {
         // Now test a failing constraint
         let fail_batch = SoAConstraintBatch::from_constraints(&[(15.0, 0.0, 10.0, 0.1)]);
         let fail_results = fail_batch.check_all();
-        assert_eq!(fail_results[0], false, "15 should be outside [0, 10]");
+        assert!(!fail_results[0], "15 should be outside [0, 10]");
     }
 }

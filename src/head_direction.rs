@@ -221,7 +221,7 @@ impl HeadDirection {
 
     /// Unpack a heading from the low 4 bits of a u8.
     pub fn from_nibble(nibble: u8) -> Self {
-        HeadDirection(nibble & 0x0F)
+        HeadDirection(nibble % Self::COUNT)
     }
 }
 
@@ -451,6 +451,7 @@ pub struct ConsolidatedTile {
 
 impl ConsolidatedTile {
     /// Create a new consolidated tile.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         start_q: u16,
         start_r: u16,

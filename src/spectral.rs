@@ -5,8 +5,8 @@
 
 pub use spectral_conservation;
 
-use spectral_conservation::{ConservationMonitor, SpectralState, spectral_state, commutator_norm};
-use nalgebra::{DMatrix, DVector};
+use nalgebra::DMatrix;
+use spectral_conservation::{spectral_state, ConservationMonitor};
 
 /// Fleet-level conservation health report.
 #[derive(Debug, Clone)]
@@ -38,6 +38,8 @@ pub struct FleetConservationMonitor {
     agent_monitors: Vec<(String, ConservationMonitor)>,
     /// Fleet-level monitor
     fleet_monitor: ConservationMonitor,
+    /// Matrices that were measured.
+    steps: u64,
 }
 
 impl FleetConservationMonitor {
@@ -51,12 +53,19 @@ impl FleetConservationMonitor {
         Self {
             agent_monitors,
             fleet_monitor: ConservationMonitor::default_threshold(),
+            steps: 0,
         }
     }
 
     /// Update with a fleet coupling matrix.
     pub fn step(&mut self, fleet_coupling: &DMatrix<f64>) -> FleetConservationReport {
-        let fleet_state = spectral_state(fleet_coupling).ok();
+        // an empty, non-square or non-finite matrix is never healthy
+        let usable = fleet_coupling.nrows() > 0
+            && fleet_coupling.is_square()
+            && fleet_coupling.iter().all(|x| x.is_finite());
+        let fleet_state = usable
+            .then(|| spectral_state(fleet_coupling).ok())
+            .flatten();
         let fleet_status = if let Some(ref state) = fleet_state {
             self.fleet_monitor.step(state)
         } else {
@@ -67,20 +76,28 @@ impl FleetConservationMonitor {
             };
         };
 
-        let agents = self.agent_monitors.iter().map(|(id, _)| {
-            // In a real fleet, each agent would have its own coupling matrix
-            AgentConservation {
-                agent_id: id.clone(),
-                invariant: fleet_state.as_ref().map(|s| s.invariant).unwrap_or(0.0),
-                cv: fleet_status.cv,
-                alert: fleet_status.alert,
-            }
-        }).collect();
+        let agents = self
+            .agent_monitors
+            .iter()
+            .map(|(id, _)| {
+                // In a real fleet, each agent would have its own coupling matrix
+                AgentConservation {
+                    agent_id: id.clone(),
+                    invariant: fleet_state.as_ref().map(|s| s.invariant).unwrap_or(0.0),
+                    cv: fleet_status.cv,
+                    alert: fleet_status.alert,
+                }
+            })
+            .collect();
 
         FleetConservationReport {
             agents,
             fleet_cv: fleet_status.cv,
-            fleet_healthy: fleet_status.cv < 0.03,
+            // one sample always has a variation of zero and shows nothing
+            fleet_healthy: {
+                self.steps = self.steps.saturating_add(1);
+                self.steps > 1 && fleet_status.cv < 0.03
+            },
         }
     }
 }

@@ -1,6 +1,6 @@
 # flux-lucid
 
-**One crate for constraint compilation, fleet coordination, and intent communication.**
+**Range checks, intent vectors and alignment heuristics for fleets of agents, plus re-exports of the constraint compiler and consensus crates.**
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)]()
 
@@ -8,13 +8,13 @@
 
 When agents in a fleet need to agree on what's true, they need three things: a way to express constraints with the right precision, a way to check alignment without a full consensus round, and a way to communicate intent so the receiver knows how seriously to take a message. flux-lucid gives you all three in one dependency.
 
-Use this when you're building multi-agent systems that need verifiable constraint checking with precision that matches the stakes — steel-level precision for life-critical constraints, rubber-level for exploratory ones.
+Use this when you want to sort constraints by how much is at stake: steel-level precision for life-critical constraints, rubber-level for exploratory ones. The material values, tolerances and dream accuracies are chosen constants and small measured tables, not proofs.
 
 ## Install
 
 ```toml
 [dependencies]
-flux-lucid = { git = "https://github.com/SuperInstance/flux-lucid" }
+flux-lucid = "0.4"
 ```
 
 ## Quick Start
@@ -30,6 +30,7 @@ sender.set(Channel::Process, 0.8);
 // Check alignment
 let mut receiver = IntentVector::zero();
 receiver.set(Channel::Stakes, 0.85);
+receiver.set(Channel::Process, 0.7);
 let report = intent::check_alignment(&sender, &receiver);
 println!("{}", report); // ✓ SAFE
 
@@ -75,6 +76,7 @@ let tol = compute_tolerance(0.05, 1.0);
 assert!(tol > 0.5);
 
 // Draft with squat effect (rushed messages)
+let base_tol = compute_tolerance(0.5, 1.0);
 let draft = compute_draft(base_tol, 0.8, 0.5);
 ```
 
@@ -89,10 +91,10 @@ Beam materials map to precision classes:
 
 ### `soa_emitter` — Struct-of-Arrays Mixed-Precision Batch
 
-Groups constraints by precision class for cache-friendly AVX-512 execution:
+Groups constraints by precision class. Results come back in input order and match a plain `f64` comparison; a NaN fails. When the numbers are not whole numbers of the narrow type, only their order is stored.
 
 ```rust
-use flux_lucid::soa_emitter::SoABatch;
+use flux_lucid::beam_tolerance::SoABatch;
 
 let constraints = vec![
     (5.0, 0.0, 10.0, 0.1),    // INT8
@@ -100,42 +102,35 @@ let constraints = vec![
     (5000.0, 0.0, 10000.0, 0.9), // DUAL
 ];
 let batch = SoABatch::from_constraints(&constraints);
-let results = batch.check_all(); // Vec<bool>
+let results = batch.check_all(); // Vec<bool>, in input order
 let (actual_bits, baseline_bits) = batch.memory_stats();
 ```
 
-Typical sensor mixes save **50–70% memory** vs uniform INT32.
-
-### `intent_emitter` — Intent-Directed Constraint Emission
-
-Bridges 9-channel intent profiles to constraint compilation:
+### `intent_emitter` — Checks by precision class
 
 ```rust
-use flux_lucid::intent_emitter::emit_constraints;
+use flux_lucid::intent_emitter::{check_with_precision, Precision};
 
-// Takes IntentVector + constraint spec → classified constraint batch
-let batch = emit_constraints(&profile, &specs);
+assert!(check_with_precision(150, 0, 200, Precision::INT8));
 ```
 
-### `intent_compilation` — Precision Classification
+The precision is a hint about storage. Values are never cut to fit it.
 
-Classifies precision from C9 stakes with epsilon-aware verification:
+### `intent_compilation` — Classes from stakes
 
 ```rust
-use flux_lucid::intent_compilation::{classify_precision, Precision, check_with_precision};
+use flux_lucid::intent_compilation::{batch_check, Constraint};
+use flux_lucid::{Channel, IntentVector};
 
-let prec = classify_precision(&profile);
-let passed = check_with_precision(50.0, 0.0, 100.0, Precision::INT32);
+let mut profile = IntentVector::zero();
+profile.set(Channel::Stakes, 0.9);
+let c = Constraint { value: 50, lower: 0, upper: 100 };
+assert_eq!(batch_check(&[c], &[profile]).passed, 1);
 ```
 
-### XOR Dual-Path Verification
+### Dual path
 
-DUAL-classified constraints use two independent execution paths:
-
-1. **Path A**: Direct comparison (`v >= lo && v <= hi`)
-2. **Path B**: XOR-based signed→unsigned conversion (`v ^ 0x80000000`)
-
-Both paths must agree. This catches silicon-level errors (rowhammer, cosmic ray bit flips) without doubling execution time — the XOR trick is branchless and pipeline-friendly.
+DUAL-classified constraints are compared a second way (signed to unsigned conversion, or differences). Both ways read the same memory in the same process, and the compiler may merge them, so do not count on this to catch hardware faults.
 
 ## Related
 
@@ -148,10 +143,16 @@ Both paths must agree. This catches silicon-level errors (rowhammer, cosmic ray 
 
 | Feature | Description |
 |---------|-------------|
-| `x86-64-emitter` | Direct AVX-512 emission (bypasses LLVM) |
-| `jit` | JIT compilation via Cranelift |
-| `fleet` | Full fleet coordination features |
+| `jit` | Turns on the `jit` feature of `constraint-theory-llvm` |
+| `x86-64-emitter`, `fleet` | Reserved; they change nothing |
+
+## Version history
+
+| Version | Released | Changes |
+|---|---|---|
+| 0.4.0 | see crates.io | Exact checks in every precision class, NaN is never safe, licence MIT. See CHANGELOG.md |
+| 0.3.0 | see crates.io | Previous release |
 
 ## License
 
-Apache-2.0
+MIT

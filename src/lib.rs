@@ -173,6 +173,14 @@ impl IntentVector {
     /// Draft: how deep this intent's requirements are.
     /// Higher draft = more shared context needed for safe communication.
     pub fn draft(&self) -> f64 {
+        if !self
+            .values
+            .iter()
+            .chain(&self.tolerance)
+            .all(|x| x.is_finite())
+        {
+            return f64::NAN;
+        }
         let total: f64 = self
             .values
             .iter()
@@ -188,7 +196,7 @@ impl IntentVector {
             .values
             .iter()
             .enumerate()
-            .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))
             .map(|(i, _)| i)
             .unwrap_or(0);
         Channel::all()[idx]

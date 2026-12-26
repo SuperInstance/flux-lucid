@@ -8,13 +8,11 @@
 //! - Intent alignment safety margins
 //! - Navigation draft calculations
 
-use flux_lucid::navigation::{check_draft, tolerance_stack, Fitting};
-use flux_lucid::beam_tolerance::{
-    SoABatch, BeamMaterial, compute_tolerance, compute_draft,
-};
-use flux_lucid::IntentVector;
-use flux_lucid::Channel;
+use flux_lucid::beam_tolerance::{compute_draft, compute_tolerance, BeamMaterial, SoABatch};
 use flux_lucid::intent::check_alignment;
+use flux_lucid::navigation::{check_draft, tolerance_stack, Fitting};
+use flux_lucid::Channel;
+use flux_lucid::IntentVector;
 
 // ===========================================================================
 // Constraint Classification — All Precision Levels
@@ -31,15 +29,16 @@ fn test_constraint_classify_int8_range() {
     assert_eq!(batch.memory_stats().0, batch.memory_stats().0); // sanity
     let results = batch.check_all();
     assert_eq!(results.len(), 3);
-    assert!(results.iter().all(|&r| r), "All INT8 constraints should pass");
+    assert!(
+        results.iter().all(|&r| r),
+        "All INT8 constraints should pass"
+    );
 }
 
 #[test]
 fn test_constraint_classify_int16_range() {
-    let batch = SoABatch::from_constraints(&[
-        (1000.0, 0.0, 32000.0, 0.3),
-        (-5000.0, -10000.0, 0.0, 0.4),
-    ]);
+    let batch =
+        SoABatch::from_constraints(&[(1000.0, 0.0, 32000.0, 0.3), (-5000.0, -10000.0, 0.0, 0.4)]);
     let results = batch.check_all();
     assert_eq!(results.len(), 2);
     assert!(results.iter().all(|&r| r));
@@ -59,9 +58,7 @@ fn test_constraint_classify_int32_range() {
 
 #[test]
 fn test_constraint_classify_dual_range() {
-    let batch = SoABatch::from_constraints(&[
-        (500000.0, 0.0, 1000000.0, 0.9),
-    ]);
+    let batch = SoABatch::from_constraints(&[(500000.0, 0.0, 1000000.0, 0.9)]);
     let results = batch.check_all();
     assert_eq!(results.len(), 1);
     assert!(results[0]);
@@ -75,7 +72,7 @@ fn test_constraint_classify_dual_range() {
 fn test_constraint_at_exact_boundary_passes() {
     // Value exactly at boundary should pass
     let batch = SoABatch::from_constraints(&[
-        (0.0, 0.0, 100.0, 0.1),  // lower boundary
+        (0.0, 0.0, 100.0, 0.1),   // lower boundary
         (100.0, 0.0, 100.0, 0.1), // upper boundary
     ]);
     let results = batch.check_all();
@@ -106,7 +103,7 @@ fn test_constraint_int8_boundary_truncation() {
     // INT8 truncation: value near INT8 boundary should still work correctly
     // 127 is max INT8 → should be in range
     let batch = SoABatch::from_constraints(&[
-        (127.0, 0.0, 127.0, 0.1),  // exactly at INT8_MAX
+        (127.0, 0.0, 127.0, 0.1),   // exactly at INT8_MAX
         (-128.0, -128.0, 0.0, 0.1), // exactly at INT8_MIN
     ]);
     let results = batch.check_all();
@@ -126,7 +123,10 @@ fn test_large_batch_constraint_consistency() {
     let batch = SoABatch::from_constraints(&constraints);
     let results = batch.check_all();
     assert_eq!(results.len(), 500);
-    assert!(results.iter().all(|&r| r), "All 500 constraints should pass");
+    assert!(
+        results.iter().all(|&r| r),
+        "All 500 constraints should pass"
+    );
 }
 
 #[test]
@@ -135,10 +135,7 @@ fn test_large_batch_mixed_pass_fail() {
     for i in 0..100usize {
         let pass = i < 80; // first 80 pass, last 20 fail
         let stakes = 0.2;
-        constraints.push((
-            if pass { i as f64 } else { 1000.0 },
-            0.0, 99.0, stakes
-        ));
+        constraints.push((if pass { i as f64 } else { 1000.0 }, 0.0, 99.0, stakes));
     }
 
     let batch = SoABatch::from_constraints(&constraints);
@@ -159,30 +156,46 @@ fn test_large_batch_mixed_pass_fail() {
 fn test_memory_savings_int8_dominated() {
     // 80% INT8, 10% INT16, 7% INT32, 3% DUAL
     let mut constraints = Vec::new();
-    for _ in 0..800 { constraints.push((5.0, 0.0, 10.0, 0.1)); }
-    for _ in 0..100 { constraints.push((50.0, 0.0, 100.0, 0.3)); }
-    for _ in 0..70  { constraints.push((500.0, 0.0, 1000.0, 0.6)); }
-    for _ in 0..30  { constraints.push((5000.0, 0.0, 10000.0, 0.8)); }
+    for _ in 0..800 {
+        constraints.push((5.0, 0.0, 10.0, 0.1));
+    }
+    for _ in 0..100 {
+        constraints.push((50.0, 0.0, 100.0, 0.3));
+    }
+    for _ in 0..70 {
+        constraints.push((500.0, 0.0, 1000.0, 0.6));
+    }
+    for _ in 0..30 {
+        constraints.push((5000.0, 0.0, 10000.0, 0.8));
+    }
 
     let batch = SoABatch::from_constraints(&constraints);
     let (actual, baseline) = batch.memory_stats();
     let savings = 1.0 - (actual as f64 / baseline as f64);
-    assert!(savings > 0.55,
-            "INT8-dominated mix should save >55% memory, got {:.1}%", savings * 100.0);
+    assert!(
+        savings > 0.55,
+        "INT8-dominated mix should save >55% memory, got {:.1}%",
+        savings * 100.0
+    );
 }
 
 #[test]
 fn test_memory_savings_dual_dominated() {
     // Safety-critical: 90% DUAL
     let mut constraints = Vec::new();
-    for _ in 0..900 { constraints.push((5000.0, 0.0, 10000.0, 0.9)); }
+    for _ in 0..900 {
+        constraints.push((5000.0, 0.0, 10000.0, 0.9));
+    }
 
     let batch = SoABatch::from_constraints(&constraints);
     let (actual, baseline) = batch.memory_stats();
     let savings = 1.0 - (actual as f64 / baseline as f64);
     // DUAL uses 64 bits vs INT32 32 bits, so no savings — in fact, more expensive
-    assert!(savings < 0.0,
-            "DUAL-dominated should use MORE memory than baseline, savings={:.1}%", savings * 100.0);
+    assert!(
+        savings < 0.0,
+        "DUAL-dominated should use MORE memory than baseline, savings={:.1}%",
+        savings * 100.0
+    );
 }
 
 // ===========================================================================
@@ -199,8 +212,16 @@ fn test_draft_report_safe_communication() {
     assert!(report.is_safe, "Well-toleranced message should be safe");
 
     let report_str = format!("{}", report);
-    assert!(report_str.contains("SAFE"), "Report should indicate safe: {}", report_str);
-    assert!(report_str.contains("margin="), "Report should contain margin: {}", report_str);
+    assert!(
+        report_str.contains("SAFE"),
+        "Report should indicate safe: {}",
+        report_str
+    );
+    assert!(
+        report_str.contains("margin="),
+        "Report should contain margin: {}",
+        report_str
+    );
 }
 
 #[test]
@@ -218,14 +239,22 @@ fn test_draft_report_grounded_communication() {
 fn test_tolerance_stack_consistency() {
     let mut profile = IntentVector::zero();
     let t1 = tolerance_stack(&profile);
-    assert!((t1 - 1.5).abs() < 0.01, "Uniform tolerance 0.5 → stack ~1.5, got {}", t1);
+    assert!(
+        (t1 - 1.5).abs() < 0.01,
+        "Uniform tolerance 0.5 → stack ~1.5, got {}",
+        t1
+    );
 
     // Tighten all tolerances
     for ch in Channel::all() {
         profile.set_tolerance(*ch, 0.1);
     }
     let t2 = tolerance_stack(&profile);
-    assert!((t2 - 0.3).abs() < 0.01, "Tight tolerance 0.1 → stack ~0.3, got {}", t2);
+    assert!(
+        (t2 - 0.3).abs() < 0.01,
+        "Tight tolerance 0.1 → stack ~0.3, got {}",
+        t2
+    );
 }
 
 #[test]
@@ -241,7 +270,10 @@ fn test_alignment_check_full_pipeline() {
     receiver.set(Channel::Boundary, 0.65);
 
     let report = check_alignment(&sender, &receiver);
-    assert!(report.cosine_similarity > 0.99, "Similar intents should have high cosine similarity");
+    assert!(
+        report.cosine_similarity > 0.99,
+        "Similar intents should have high cosine similarity"
+    );
     assert!(report.is_safe, "Close alignment should be safe");
 }
 
@@ -256,7 +288,10 @@ fn test_alignment_check_mismatch_warning() {
 
     let report = check_alignment(&sender, &receiver);
     assert!(!report.is_safe, "Mismatched stakes should be unsafe");
-    assert!(!report.warnings.is_empty(), "Should have warning about stakes mismatch");
+    assert!(
+        !report.warnings.is_empty(),
+        "Should have warning about stakes mismatch"
+    );
 }
 
 // ===========================================================================
@@ -289,10 +324,14 @@ fn test_beam_material_yield_strength_hierarchy() {
     let oak = BeamMaterial::oak();
     let rubber = BeamMaterial::rubber();
 
-    assert!(steel.yield_strength > oak.yield_strength,
-            "Steel should yield at higher stress than oak");
-    assert!(oak.yield_strength > rubber.yield_strength,
-            "Oak should yield at higher stress than rubber");
+    assert!(
+        steel.yield_strength > oak.yield_strength,
+        "Steel should yield at higher stress than oak"
+    );
+    assert!(
+        oak.yield_strength > rubber.yield_strength,
+        "Oak should yield at higher stress than rubber"
+    );
 }
 
 #[test]
@@ -306,7 +345,10 @@ fn test_beam_material_density() {
 fn test_compute_draft_squat_effect_reduces_tolerance() {
     let base = compute_tolerance(0.5, 1.0);
     let rushed = compute_draft(base, 0.8, 0.5);
-    assert!(rushed <= base, "Squat effect should reduce effective tolerance");
+    assert!(
+        rushed <= base,
+        "Squat effect should reduce effective tolerance"
+    );
 }
 
 // ===========================================================================
@@ -338,7 +380,11 @@ fn test_intent_draft_calculation() {
 
     let draft = v.draft();
     assert!(draft > 0.0, "Draft should be positive: {}", draft);
-    assert!(draft <= 0.2, "Draft should be ≤ 0.2 (max per channel allowed): {}", draft);
+    assert!(
+        draft <= 0.2,
+        "Draft should be ≤ 0.2 (max per channel allowed): {}",
+        draft
+    );
 }
 
 #[test]
@@ -358,6 +404,9 @@ fn test_intent_euclidean_distance_orthogonal() {
     b.set(Channel::Stakes, 1.0);
 
     let dist = a.euclidean_distance(&b);
-    assert!((dist - (2.0_f64).sqrt()).abs() < 0.01,
-            "Distance between orthogonal unit vectors should be sqrt(2), got {}", dist);
+    assert!(
+        (dist - (2.0_f64).sqrt()).abs() < 0.01,
+        "Distance between orthogonal unit vectors should be sqrt(2), got {}",
+        dist
+    );
 }

@@ -3,7 +3,7 @@
 //! Draft determines truth. Tolerance stacks. Fairness checks.
 //! The physical world already solved these problems.
 
-use crate::{Channel, IntentVector};
+use crate::IntentVector;
 
 /// Hydraulic fitting selection: right-size tooling to pressure.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,6 +104,7 @@ pub fn tolerance_stack(profile: &IntentVector) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Channel;
 
     #[test]
     fn test_fitting_selection() {
