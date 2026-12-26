@@ -168,13 +168,15 @@ impl SoAConstraintBatch {
         batch
     }
 
-    /// Check all constraints at native precision. Returns Vec<bool> parallel to
-    /// the input order (reconstructed by iterating INT8 → INT16 → INT32 → DUAL).
+    /// Check all constraints at native precision.
+    ///
     /// One result per constraint, in the order they were given. A batch whose
     /// `order` does not match its data (built by hand) is read class by class.
     pub fn check_all(&self) -> Vec<bool> {
         fn pass<T: PartialOrd>(data: &[T]) -> Vec<bool> {
-            data.chunks_exact(3)
+            data.as_chunks::<3>()
+                .0
+                .iter()
                 .map(|c| c[0] >= c[1] && c[0] <= c[2])
                 .collect()
         }
