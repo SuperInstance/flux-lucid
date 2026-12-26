@@ -198,7 +198,13 @@ pub fn reconstruct(fragments: &[DreamFragment], config: &DreamConfig) -> DreamRe
     }
 
     // Total coverage (capped at 1.0).
-    let total_coverage = fragments.iter().map(|f| f.coverage).sum::<f64>().min(1.0);
+    // a coverage that is not a positive finite number counts as nothing
+    let total_coverage = fragments
+        .iter()
+        .map(|f| f.coverage)
+        .filter(|c| c.is_finite() && *c > 0.0)
+        .sum::<f64>()
+        .min(1.0);
 
     // Base accuracy from the amnesia curve.
     let base_accuracy = amnesia_curve(total_coverage);
@@ -206,7 +212,11 @@ pub fn reconstruct(fragments: &[DreamFragment], config: &DreamConfig) -> DreamRe
     // Dominant fragment = highest coverage.
     let dominant = fragments
         .iter()
-        .max_by(|a, b| a.coverage.partial_cmp(&b.coverage).unwrap_or(std::cmp::Ordering::Equal))
+        .max_by(|a, b| {
+            a.coverage
+                .partial_cmp(&b.coverage)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .expect("non-empty fragments");
 
     let style_weight = config
@@ -276,7 +286,7 @@ pub fn negative_reconstruction(negative_facts: &[String]) -> DreamReconstruction
     if negative_facts.is_empty() {
         return DreamReconstruction {
             content: String::new(),
-            accuracy_estimate: 0.775,
+            accuracy_estimate: 0.0,
             novel_inferences: vec![],
             confidence: 0.0,
             style: DreamStyle::Negative,
@@ -451,10 +461,7 @@ mod tests {
 
     #[test]
     fn negative_reconstruction_non_empty() {
-        let negs = vec![
-            "not a constraint".into(),
-            "not a lattice".into(),
-        ];
+        let negs = vec!["not a constraint".into(), "not a lattice".into()];
         let result = negative_reconstruction(&negs);
         assert!(!result.content.is_empty());
         assert!((result.accuracy_estimate - 0.775).abs() < 0.01);

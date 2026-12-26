@@ -116,6 +116,11 @@ pub fn check_alignment(sender: &IntentVector, receiver: &IntentVector) -> Alignm
         }
     }
 
+    let finite = |v: &IntentVector| v.values.iter().chain(&v.tolerance).all(|x| x.is_finite());
+    if !finite(sender) || !finite(receiver) {
+        warnings.push("a value or tolerance is not a finite number".to_string());
+    }
+
     let receiver_capacity = 1.0 - receiver.draft();
     let draft_margin = receiver_capacity - sender.draft();
     let is_safe = warnings.is_empty() && draft_margin > 0.0;

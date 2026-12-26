@@ -103,7 +103,11 @@ pub fn classify_constraints(profiles: &[IntentVector]) -> ClassificationResult {
     let b = operational as f64 / total_f;
     let c = technical as f64 / total_f;
     let d = safety_critical as f64 / total_f;
-    let throughput_multiplier = 4.0 / (a + 2.0 * b + 4.0 * c + 8.0 * d);
+    let throughput_multiplier = if total == 0 {
+        0.0
+    } else {
+        4.0 / (a + 2.0 * b + 4.0 * c + 8.0 * d)
+    };
 
     ClassificationResult {
         advisory,
@@ -174,8 +178,6 @@ pub struct ConstraintResult {
 
 /// Batch check constraints with mixed precision.
 pub fn batch_check(constraints: &[Constraint], profiles: &[IntentVector]) -> BatchResult {
-    assert_eq!(constraints.len(), profiles.len());
-
     let mut passed = 0;
     let mut failed = 0;
     let mut exact_checks = 0;
@@ -201,9 +203,10 @@ pub fn batch_check(constraints: &[Constraint], profiles: &[IntentVector]) -> Bat
     }
 
     BatchResult {
-        total: constraints.len(),
+        total: constraints.len().max(profiles.len()),
         passed,
-        failed,
+        // a constraint or profile without a partner was not checked
+        failed: failed + constraints.len().abs_diff(profiles.len()),
         exact_checks,
         redundant_checks,
     }

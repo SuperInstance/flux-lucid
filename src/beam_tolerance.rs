@@ -65,6 +65,10 @@ impl BeamMaterial {
         let normalized_stiffness = self.youngs_modulus / 200.0; // 0-1 scale
                                                                 // Use logarithmic mapping: stiff materials get tight tolerance
         let tolerance = 0.01 + (1.0 - normalized_stiffness) * 0.99;
+        // a safety factor that is not a positive number gives the tightest value
+        if safety_factor.is_nan() || safety_factor <= 0.0 {
+            return 0.01;
+        }
         (tolerance / safety_factor).clamp(0.01, 1.0)
     }
 
@@ -118,7 +122,7 @@ impl PrecisionClass {
 /// Classify precision from stakes (C9) and value range
 pub fn classify_precision(stakes: f64, value_range: f64) -> PrecisionClass {
     // Critical stakes → DUAL regardless of range
-    if stakes > 0.75 {
+    if stakes.is_nan() || stakes > 0.75 {
         return PrecisionClass::DUAL;
     }
     // High stakes or large range → INT32
@@ -136,7 +140,7 @@ pub fn classify_precision(stakes: f64, value_range: f64) -> PrecisionClass {
 /// Map stakes to beam material
 pub fn stakes_to_material(stakes: f64) -> BeamMaterial {
     match stakes {
-        s if s > 0.75 => BeamMaterial::steel(),
+        s if s.is_nan() || s > 0.75 => BeamMaterial::steel(),
         s if s > 0.5 => BeamMaterial::fiberglass(),
         s if s > 0.25 => BeamMaterial::oak(),
         s if s > 0.1 => BeamMaterial::cedar(),
@@ -170,6 +174,8 @@ pub struct SoABatch {
     pub dual_values: Vec<i32>,
     pub dual_lowers: Vec<i32>,
     pub dual_uppers: Vec<i32>,
+    /// The class of each constraint, in input order.
+    pub order: Vec<PrecisionClass>,
 }
 
 impl SoABatch {
@@ -188,30 +194,61 @@ impl SoABatch {
             dual_values: Vec::new(),
             dual_lowers: Vec::new(),
             dual_uppers: Vec::new(),
+            order: Vec::new(),
         };
 
         for &(value, lower, upper, stakes) in constraints {
             let range = (upper - lower).abs();
-            match classify_precision(stakes, range) {
+            let class = classify_precision(stakes, range);
+            batch.order.push(class);
+            match class {
                 PrecisionClass::INT8 => {
-                    batch.int8_values.push(value as i8);
-                    batch.int8_lowers.push(lower as i8);
-                    batch.int8_uppers.push(upper as i8);
+                    let [v, l, h] = crate::soa_emitter::encode(
+                        value,
+                        lower,
+                        upper,
+                        i8::MIN.into(),
+                        i8::MAX.into(),
+                    );
+                    batch.int8_values.push(v as i8);
+                    batch.int8_lowers.push(l as i8);
+                    batch.int8_uppers.push(h as i8);
                 }
                 PrecisionClass::INT16 => {
-                    batch.int16_values.push(value as i16);
-                    batch.int16_lowers.push(lower as i16);
-                    batch.int16_uppers.push(upper as i16);
+                    let [v, l, h] = crate::soa_emitter::encode(
+                        value,
+                        lower,
+                        upper,
+                        i16::MIN.into(),
+                        i16::MAX.into(),
+                    );
+                    batch.int16_values.push(v as i16);
+                    batch.int16_lowers.push(l as i16);
+                    batch.int16_uppers.push(h as i16);
                 }
                 PrecisionClass::INT32 => {
-                    batch.int32_values.push(value as i32);
-                    batch.int32_lowers.push(lower as i32);
-                    batch.int32_uppers.push(upper as i32);
+                    let [v, l, h] = crate::soa_emitter::encode(
+                        value,
+                        lower,
+                        upper,
+                        i32::MIN.into(),
+                        i32::MAX.into(),
+                    );
+                    batch.int32_values.push(v as i32);
+                    batch.int32_lowers.push(l as i32);
+                    batch.int32_uppers.push(h as i32);
                 }
                 PrecisionClass::DUAL => {
-                    batch.dual_values.push(value as i32);
-                    batch.dual_lowers.push(lower as i32);
-                    batch.dual_uppers.push(upper as i32);
+                    let [v, l, h] = crate::soa_emitter::encode(
+                        value,
+                        lower,
+                        upper,
+                        i32::MIN.into(),
+                        i32::MAX.into(),
+                    );
+                    batch.dual_values.push(v as i32);
+                    batch.dual_lowers.push(l as i32);
+                    batch.dual_uppers.push(h as i32);
                 }
             }
         }
@@ -219,6 +256,7 @@ impl SoABatch {
     }
 
     /// Check all constraints at native precision (scalar fallback)
+    /// One result per constraint, in the order they were given.
     pub fn check_all(&self) -> Vec<bool> {
         let mut results = Vec::new();
 
@@ -256,7 +294,21 @@ impl SoABatch {
             // Both paths must agree (if they disagree, flag as failure)
             results.push(pass_a && pass_b);
         }
-        results
+        let n8 = self.int8_values.len();
+        let n16 = n8 + self.int16_values.len();
+        let n32 = n16 + self.int32_values.len();
+        if self.order.len() != results.len() {
+            return results;
+        }
+        let mut next = [0, n8, n16, n32];
+        self.order
+            .iter()
+            .map(|c| {
+                let i = next[*c as usize];
+                next[*c as usize] += 1;
+                results.get(i).copied().unwrap_or(false)
+            })
+            .collect()
     }
 
     /// Memory usage in bits vs all-INT32 baseline

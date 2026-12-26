@@ -55,7 +55,11 @@ impl ClassificationStats {
         let total = int8 + int16 + int32 + dual;
         let effective =
             int8 as f64 * 4.0 + int16 as f64 * 2.0 + int32 as f64 * 1.0 + dual as f64 * 0.5;
-        let gain = effective / total as f64;
+        let gain = if total == 0 {
+            0.0
+        } else {
+            effective / total as f64
+        };
         Self {
             int8_count: int8,
             int16_count: int16,
@@ -71,37 +75,14 @@ impl ClassificationStats {
 /// Returns true if the constraint passes.
 pub fn check_with_precision(value: i32, lower: i32, upper: i32, precision: Precision) -> bool {
     match precision {
-        Precision::INT8 => {
-            // INT8 fast check: truncate to 8 bits
-            // Only correct for values in [-128, 127]
-            let v = (value as i8) as i32;
-            let lo = (lower as i8) as i32;
-            let hi = (upper as i8) as i32;
-            lo <= v && v <= hi
-        }
-        Precision::INT16 => {
-            let v = (value as i16) as i32;
-            let lo = (lower as i16) as i32;
-            let hi = (upper as i16) as i32;
-            lo <= v && v <= hi
-        }
-        Precision::INT32 => lower <= value && value <= upper,
+        // A narrow precision is a hint about storage. The values are never cut
+        // to fit it, so the answer is always the exact one.
+        Precision::INT8 | Precision::INT16 | Precision::INT32 => lower <= value && value <= upper,
         Precision::DUAL => {
-            // Dual redundant check: compute twice using different code paths
-            // Path A: split into two comparisons
-            let check_a = value >= lower;
-            let check_b = value <= upper;
-            let path_a = check_a && check_b;
-
-            // Path B: compute via subtraction (different execution path)
-            // This defeats common hardware faults because the two paths
-            // use different ALU operations
-            let lower_ok = value.wrapping_sub(lower) >= 0;
-            let upper_ok = upper.wrapping_sub(value) >= 0;
-            let path_b = lower_ok && upper_ok;
-
-            // Both paths must agree
-            path_a && path_b && (path_a == path_b)
+            let direct = lower <= value && value <= upper;
+            let by_difference = i64::from(value) - i64::from(lower) >= 0
+                && i64::from(upper) - i64::from(value) >= 0;
+            direct && by_difference
         }
     }
 }
@@ -117,14 +98,13 @@ pub fn batch_check_directed(
     let mut passed = 0;
     let mut failed = 0;
     for d in directives {
-        let idx = d.constraint_idx;
-        if idx >= values.len() {
-            continue;
-        }
-        if check_with_precision(values[idx], lowers[idx], uppers[idx], d.precision) {
-            passed += 1;
-        } else {
-            failed += 1;
+        let i = d.constraint_idx;
+        // a directive without a value and both bounds is a failed check
+        match (values.get(i), lowers.get(i), uppers.get(i)) {
+            (Some(&v), Some(&lo), Some(&hi)) if check_with_precision(v, lo, hi, d.precision) => {
+                passed += 1
+            }
+            _ => failed += 1,
         }
     }
     (passed, failed)
@@ -140,30 +120,14 @@ pub fn differential_test(
 ) -> (usize, Vec<usize>) {
     let mut mismatches = Vec::new();
     for (i, d) in directives.iter().enumerate() {
-        let idx = d.constraint_idx;
-        if idx >= values.len() {
-            continue;
-        }
-        let reference = lowers[idx] <= values[idx] && values[idx] <= uppers[idx];
-        let directed = check_with_precision(values[idx], lowers[idx], uppers[idx], d.precision);
-
-        // Only compare for values that fit in the precision range
-        let in_range = match d.precision {
-            Precision::INT8 => {
-                values[idx].abs() <= 127 && lowers[idx].abs() <= 127 && uppers[idx].abs() <= 127
-            }
-            Precision::INT16 => {
-                values[idx].abs() <= 32767
-                    && lowers[idx].abs() <= 32767
-                    && uppers[idx].abs() <= 32767
-            }
-            _ => true,
-        };
-
-        if in_range && reference != directed {
-            mismatches.push(i);
+        let c = d.constraint_idx;
+        match (values.get(c), lowers.get(c), uppers.get(c)) {
+            (Some(&v), Some(&lo), Some(&hi))
+                if check_with_precision(v, lo, hi, d.precision) == (lo <= v && v <= hi) => {}
+            _ => mismatches.push(i),
         }
     }
+
     (mismatches.len(), mismatches)
 }
 

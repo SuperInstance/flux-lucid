@@ -16,14 +16,26 @@ pub struct LamportClock {
 }
 
 impl LamportClock {
-    pub fn new() -> Self { Self { time: 0 } }
-    pub fn tick(&mut self) -> u64 { self.time += 1; self.time }
-    pub fn merge(&mut self, remote: u64) -> u64 { self.time = self.time.max(remote) + 1; self.time }
-    pub fn now(&self) -> u64 { self.time }
+    pub fn new() -> Self {
+        Self { time: 0 }
+    }
+    pub fn tick(&mut self) -> u64 {
+        self.time = self.time.saturating_add(1);
+        self.time
+    }
+    pub fn merge(&mut self, remote: u64) -> u64 {
+        self.time = self.time.max(remote).saturating_add(1);
+        self.time
+    }
+    pub fn now(&self) -> u64 {
+        self.time
+    }
 }
 
 impl Default for LamportClock {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Lifecycle states for intent tiles — mirrors PLATO v3.
@@ -115,7 +127,12 @@ pub fn confirm_prediction(
     actual_aligned: &[Channel],
 ) -> bool {
     let total = Channel::all().len() as f64;
-    let actual_score = actual_aligned.len() as f64 / total;
+    // a channel listed twice counts once
+    let distinct = Channel::all()
+        .iter()
+        .filter(|c| actual_aligned.contains(c))
+        .count();
+    let actual_score = distinct as f64 / total;
 
     prediction.actual_score = Some(actual_score);
     prediction.actual_aligned = Some(actual_aligned.to_vec());
@@ -133,12 +150,16 @@ pub fn confirm_prediction(
 
 /// Supersede a prediction with a corrected version.
 pub fn supersede_prediction(
-    old: &AlignmentPrediction,
+    _old: &AlignmentPrediction,
     corrected_aligned: Vec<Channel>,
     clock: &mut LamportClock,
 ) -> AlignmentPrediction {
     let total = Channel::all().len() as f64;
-    let corrected_score = corrected_aligned.len() as f64 / total;
+    let distinct = Channel::all()
+        .iter()
+        .filter(|c| corrected_aligned.contains(c))
+        .count();
+    let corrected_score = distinct as f64 / total;
 
     AlignmentPrediction {
         predicted_aligned: corrected_aligned.clone(),
@@ -169,7 +190,10 @@ mod tests {
         let mut clock = LamportClock::new();
 
         let pred = predict_alignment(&sender, &receiver, &mut clock);
-        assert!(pred.predicted_score > 0.9, "Perfect alignment should score high");
+        assert!(
+            pred.predicted_score > 0.9,
+            "Perfect alignment should score high"
+        );
         assert_eq!(pred.lamport, 1);
     }
 
@@ -183,7 +207,10 @@ mod tests {
 
         let mut clock = LamportClock::new();
         let pred = predict_alignment(&sender, &receiver, &mut clock);
-        assert!(pred.predicted_score < 1.0, "Misaligned stakes should not fully align");
+        assert!(
+            pred.predicted_score < 1.0,
+            "Misaligned stakes should not fully align"
+        );
     }
 
     #[test]
@@ -216,7 +243,11 @@ mod tests {
             timestamp: 0,
         };
 
-        let superseded = supersede_prediction(&old, vec![Channel::Stakes, Channel::Boundary, Channel::Process], &mut clock);
+        let superseded = supersede_prediction(
+            &old,
+            vec![Channel::Stakes, Channel::Boundary, Channel::Process],
+            &mut clock,
+        );
         assert_eq!(superseded.state, IntentLifecycle::Active);
         assert!(superseded.confirmed);
         assert_eq!(superseded.lamport, 1);
@@ -245,6 +276,9 @@ mod tests {
         let mut clock = LamportClock::new();
         let pred = predict_alignment(&sender, &receiver, &mut clock);
         // C1 is misaligned (0.05 vs 0.5) but stakes are low, so tolerance is wide
-        assert!(pred.predicted_score >= 0.5, "Low stakes should tolerate misalignment");
+        assert!(
+            pred.predicted_score >= 0.5,
+            "Low stakes should tolerate misalignment"
+        );
     }
 }
