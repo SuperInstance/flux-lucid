@@ -18,6 +18,11 @@
 //! 5. **Speed Beats Truth**: In real-time domains, survival forbids accurate models.
 //!    A satisficer in 50ms beats an optimizer in 2000ms.
 
+/// Compiles the README examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
 pub mod beam_tolerance;
 pub mod dream;
 pub mod head_direction;
